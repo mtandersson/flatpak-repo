@@ -1,0 +1,47 @@
+name: Publish games
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: publish
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: sync
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ github.event_name != 'schedule' }}
+        run: |
+          mkdir site
+          curl -fsSL https://mtandersson.github.io/flatpak-repo/releases.tsv -o site/releases.tsv || true
+          bash sync.sh
+      - if: steps.sync.outputs.changed
+        run: sudo apt-get update && sudo apt-get install -y flatpak ostree
+      - if: steps.sync.outputs.changed
+        env:
+          FLATPAK_SIGNING_KEY: ${{ secrets.FLATPAK_SIGNING_KEY }}
+        run: bash publish.sh
+      - if: steps.sync.outputs.changed
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: sync
+    if: needs.sync.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/deploy-pages@v4
